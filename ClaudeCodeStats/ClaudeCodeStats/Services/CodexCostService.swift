@@ -37,7 +37,8 @@ private struct CodexPrice {
     let output: Double
 }
 
-// Standard-tier rates from OpenAI's API pricing, checked 2026-11-11: the
+// Standard-tier rates from OpenAI's API pricing, checked 2026-11-11 (gpt-6.2
+// rows added 2026-12-02): the
 // gpt-6 rows from developers.openai.com/api/docs/pricing, the rest from each
 // model's page there (older models are no longer on the main table). Matched
 // exactly, not by prefix — OpenAI's ids nest ("gpt-5.5" is a prefix of
@@ -46,12 +47,16 @@ private struct CodexPrice {
 // Two surcharges are left out on purpose. Prompts over 272K input tokens cost
 // more on several of these models, but the logs this was checked against
 // record a context window of about 258K, and their largest request was 242K
-// input tokens. Revisit if a model with a larger window turns up. And the Fast tier
+// input tokens. gpt-6.2-sol has turned up with a window of 475K, so its
+// requests can now cross 272K and would be priced low; its largest request in
+// the logs checked so far was 238K. Revisit when one goes past. And the Fast tier
 // costs more: Codex records a thread's tier (`thread_settings.service_tier`), but
 // every log checked says "default", so the Fast rates aren't implemented and a
 // Fast turn is priced at standard. Models OpenAI publishes no price for (gpt-reserve) and local
 // models (served through Codex's other providers) are skipped.
 private let codexPrices: [String: CodexPrice] = [
+    "gpt-6.2-astra": CodexPrice(display: "GPT-6.2 Astra", input: 8, cachedInput: 0.40, output: 40),
+    "gpt-6.2-sol": CodexPrice(display: "GPT-6.2 Sol", input: 2, cachedInput: 0.10, output: 10),
     "gpt-6-astra": CodexPrice(display: "GPT-6 Astra", input: 10, cachedInput: 1.00, output: 50),
     "gpt-6.1-sol": CodexPrice(display: "GPT-6.1 Sol", input: 2, cachedInput: 0.10, output: 10),
     "gpt-6.1-terra": CodexPrice(display: "GPT-6.1 Terra", input: 1, cachedInput: 0.05, output: 5),
@@ -66,7 +71,7 @@ private let codexPrices: [String: CodexPrice] = [
 /// Bump to discard the cache and re-read every session log. Required for any
 /// change to the price table or the parsing, for the same reason as
 /// CostService's: costs are priced when a turn is first read.
-private let codexCacheVersion = 2
+private let codexCacheVersion = 3
 
 /// How much of a file's start is kept to recognise it: the first line names
 /// the session, so a different file at the same path differs here.
