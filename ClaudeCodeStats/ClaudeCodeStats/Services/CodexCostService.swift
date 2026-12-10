@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // API-equivalent spend for Codex, from the session logs Codex writes. Spend is a
 // sum of turns that happened, so local logs are the right source — unlike for
@@ -29,44 +30,70 @@ import Foundation
 // but each session id counts once. Forked sessions weren't in the logs this was
 // checked against; if a fork copies its parent's records, they count twice.
 
-private struct CodexPrice {
-    let display: String
-    /// $ per million tokens.
+/// $ per million tokens.
+private struct CodexRates {
     let input: Double
     let cachedInput: Double
     let output: Double
 }
 
-// Standard-tier rates from OpenAI's API pricing, checked 2026-11-11: the
-// gpt-6 rows from developers.openai.com/api/docs/pricing, the rest from each
-// model's page there (older models are no longer on the main table). Matched
+private struct CodexPrice {
+    let display: String
+    let short: CodexRates
+    /// The rates for a request over `longContextThreshold` input tokens, which
+    /// apply to the whole request. Nil where OpenAI lists none.
+    let long: CodexRates?
+
+    init(_ display: String, _ input: Double, _ cachedInput: Double, _ output: Double,
+         long: (input: Double, cachedInput: Double, output: Double)? = nil) {
+        self.display = display
+        short = CodexRates(input: input, cachedInput: cachedInput, output: output)
+        self.long = long.map { CodexRates(input: $0.input, cachedInput: $0.cachedInput, output: $0.output) }
+    }
+}
+
+/// OpenAI's "Long: >272K input tokens".
+private let longContextThreshold = 272_000
+
+// Standard-tier rates from OpenAI's API pricing, checked 2026-11-11, and again
+// with the long-context rates and the gpt-6.2, gpt-6-sol and gpt-5.6 sol/terra
+// rows on 2026-12-02: the rows from developers.openai.com/api/docs/pricing
+// (long-context rates are the ones its "Long" switch shows), the two -codex
+// models from their own pages there; those two are not in the long-context
+// table, so a long request on them is priced at the short rate. Matched
 // exactly, not by prefix — OpenAI's ids nest ("gpt-5.5" is a prefix of
-// "gpt-5.5-pro"), and an unknown model is skipped rather than mispriced.
+// "gpt-5.5-pro") — and an unknown model is skipped rather than mispriced, with
+// one log line per model so the gap shows up.
 //
-// Two surcharges are left out on purpose. Prompts over 272K input tokens cost
-// more on several of these models, but the logs this was checked against
-// record a context window of about 258K, and their largest request was 242K
-// input tokens. Revisit if a model with a larger window turns up. And the Fast tier
-// costs more: Codex records a thread's tier (`thread_settings.service_tier`), but
-// every log checked says "default", so the Fast rates aren't implemented and a
-// Fast turn is priced at standard. Models OpenAI publishes no price for (gpt-reserve) and local
-// models (served through Codex's other providers) are skipped.
+// Two charges are left out. The Fast and Ultrafast tiers cost more: Codex
+// records a thread's tier (`thread_settings.service_tier`), every log checked
+// that has the field says "default", and the gpt-6.2-sol logs have no such field
+// at all (the machine they came from runs Standard), so a turn is priced at
+// Standard. And prompt-cache writes have their own price, but every record
+// checked has `cache_write_input_tokens` 0, so they aren't read. Models OpenAI
+// publishes no price for (gpt-reserve) and local models (served through Codex's
+// other providers) are skipped.
 private let codexPrices: [String: CodexPrice] = [
-    "gpt-6-astra": CodexPrice(display: "GPT-6 Astra", input: 10, cachedInput: 1.00, output: 50),
-    "gpt-6.1-sol": CodexPrice(display: "GPT-6.1 Sol", input: 2, cachedInput: 0.10, output: 10),
-    "gpt-6.1-terra": CodexPrice(display: "GPT-6.1 Terra", input: 1, cachedInput: 0.05, output: 5),
-    "gpt-6-luna": CodexPrice(display: "GPT-6 Luna", input: 0.10, cachedInput: 0.01, output: 0.50),
-    "gpt-5.6-luna": CodexPrice(display: "GPT-5.6 Luna", input: 0.20, cachedInput: 0.02, output: 1.20),
-    "gpt-5.5": CodexPrice(display: "GPT-5.5", input: 5, cachedInput: 0.50, output: 30),
-    "gpt-5.4": CodexPrice(display: "GPT-5.4", input: 2.50, cachedInput: 0.25, output: 15),
-    "gpt-5.3-codex": CodexPrice(display: "GPT-5.3-Codex", input: 1.75, cachedInput: 0.175, output: 14),
-    "gpt-5-codex": CodexPrice(display: "GPT-5-Codex", input: 1.25, cachedInput: 0.125, output: 10),
+    "gpt-6.2-astra": CodexPrice("GPT-6.2 Astra", 8, 0.40, 40, long: (16, 0.80, 60)),
+    "gpt-6.2-sol": CodexPrice("GPT-6.2 Sol", 2, 0.10, 10, long: (4, 0.20, 15)),
+    "gpt-6-astra": CodexPrice("GPT-6 Astra", 10, 1.00, 50, long: (20, 2.00, 75)),
+    "gpt-6.1-sol": CodexPrice("GPT-6.1 Sol", 2, 0.10, 10, long: (4, 0.20, 15)),
+    "gpt-6.1-terra": CodexPrice("GPT-6.1 Terra", 1, 0.05, 5, long: (2, 0.10, 7.5)),
+    "gpt-6-sol": CodexPrice("GPT-6 Sol", 2, 0.20, 10, long: (4, 0.40, 15)),
+    "gpt-6-luna": CodexPrice("GPT-6 Luna", 0.10, 0.01, 0.50, long: (0.20, 0.02, 0.75)),
+    "gpt-5.6-sol": CodexPrice("GPT-5.6 Sol", 5, 0.50, 30, long: (10, 1.00, 45)),
+    "gpt-5.6-terra": CodexPrice("GPT-5.6 Terra", 2, 0.20, 12, long: (4, 0.40, 18)),
+    "gpt-5.6-luna": CodexPrice("GPT-5.6 Luna", 0.20, 0.02, 1.20, long: (0.40, 0.04, 1.80)),
+    "gpt-5.5": CodexPrice("GPT-5.5", 5, 0.50, 30, long: (10, 1.00, 45)),
+    "gpt-5.4": CodexPrice("GPT-5.4", 2.50, 0.25, 15, long: (5, 0.50, 22.5)),
+    "gpt-5.3-codex": CodexPrice("GPT-5.3-Codex", 1.75, 0.175, 14),
+    "gpt-5-codex": CodexPrice("GPT-5-Codex", 1.25, 0.125, 10),
 ]
 
 /// Bump to discard the cache and re-read every session log. Required for any
 /// change to the price table or the parsing, for the same reason as
 /// CostService's: costs are priced when a turn is first read.
-private let codexCacheVersion = 2
+private let codexCacheVersion = 4
 
 /// How much of a file's start is kept to recognise it: the first line names
 /// the session, so a different file at the same path differs here.
@@ -109,6 +136,8 @@ actor CodexCostService {
     private let storageURL: URL
     private var cache: CodexCostCache
     private var isDirty = false
+    private var warned = Set<String>()
+    private static let logger = Logger(subsystem: "com.claudecodestats", category: "CodexCost")
 
     private init() {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -268,16 +297,37 @@ actor CodexCostService {
             usage = last
         }
 
-        guard let model = state.model, let price = codexPrices[model],
+        guard let model = state.model,
               let timestamp = object["timestamp"] as? String,
               let date = Self.timestampFormatters.lazy.compactMap({ $0.date(from: timestamp) }).first
         else { return }
-        let last = usage
-        let uncached = Double(max(0, last.input - last.cached))
-        let cost = (uncached * price.input
-            + Double(last.cached) * price.cachedInput
-            + Double(last.output) * price.output) / 1_000_000
-        state.days[SpendDay.key(for: date), default: [:]][price.display, default: 0] += cost
+        guard let price = codexPrices[model] else {
+            warnOnce("unpriced Codex model \(model): its turns are left out of spend")
+            return
+        }
+        var rates = price.short
+        if usage.input > longContextThreshold {
+            if let long = price.long {
+                rates = long
+            } else {
+                warnOnce("\(model) request over 272K input tokens, priced at its short-context rate")
+            }
+        }
+        state.days[SpendDay.key(for: date), default: [:]][price.display, default: 0] += Self.cost(of: usage, at: rates)
+    }
+
+    private static func cost(of usage: TokenTotals, at rates: CodexRates) -> Double {
+        let uncached = Double(max(0, usage.input - usage.cached)) * rates.input
+        let cached = Double(usage.cached) * rates.cachedInput
+        let output = Double(usage.output) * rates.output
+        return (uncached + cached + output) / 1_000_000
+    }
+
+    /// Logs each distinct message once per launch: a gap in the price table
+    /// would otherwise go unnoticed, but repeats on every turn of a session.
+    private func warnOnce(_ message: String) {
+        guard warned.insert(message).inserted else { return }
+        Self.logger.warning("\(message, privacy: .public)")
     }
 
     private static func totals(_ value: Any?) -> TokenTotals? {
