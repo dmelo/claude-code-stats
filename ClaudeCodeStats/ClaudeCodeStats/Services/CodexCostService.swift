@@ -57,10 +57,13 @@ private let longContextThreshold = 272_000
 
 // Standard-tier rates from OpenAI's API pricing, checked 2026-11-11, and again
 // with the long-context rates and the gpt-6.2, gpt-6-sol and gpt-5.6 sol/terra
-// rows on 2026-12-02: the rows from developers.openai.com/api/docs/pricing
+// rows on 2026-12-02, and with gpt-6.3-astra and the rest of the Standard text
+// table on 2026-12-16: the rows from developers.openai.com/api/docs/pricing
 // (long-context rates are the ones its "Long" switch shows), the two -codex
-// models from their own pages there; those two are not in the long-context
-// table, so a long request on them is priced at the short rate. Matched
+// models from their own pages there. Rows the long-context table lacks or marks
+// "-" are priced at the short rate whatever the prompt length. The -pro models
+// list no cached-input rate, so a cached token is priced as a plain input token.
+// The -healthcare and -law configurations are left out. Matched
 // exactly, not by prefix — OpenAI's ids nest ("gpt-5.5" is a prefix of
 // "gpt-5.5-pro") — and an unknown model is skipped rather than mispriced, with
 // one log line per model so the gap shows up.
@@ -74,6 +77,7 @@ private let longContextThreshold = 272_000
 // publishes no price for (gpt-reserve) and local models (served through Codex's
 // other providers) are skipped.
 private let codexPrices: [String: CodexPrice] = [
+    "gpt-6.3-astra": CodexPrice("GPT-6.3 Astra", 8, 0.40, 40, long: (16, 0.80, 60)),
     "gpt-6.2-astra": CodexPrice("GPT-6.2 Astra", 8, 0.40, 40, long: (16, 0.80, 60)),
     "gpt-6.2-sol": CodexPrice("GPT-6.2 Sol", 2, 0.10, 10, long: (4, 0.20, 15)),
     "gpt-6-astra": CodexPrice("GPT-6 Astra", 10, 1.00, 50, long: (20, 2.00, 75)),
@@ -85,15 +89,26 @@ private let codexPrices: [String: CodexPrice] = [
     "gpt-5.6-terra": CodexPrice("GPT-5.6 Terra", 2, 0.20, 12, long: (4, 0.40, 18)),
     "gpt-5.6-luna": CodexPrice("GPT-5.6 Luna", 0.20, 0.02, 1.20, long: (0.40, 0.04, 1.80)),
     "gpt-5.5": CodexPrice("GPT-5.5", 5, 0.50, 30, long: (10, 1.00, 45)),
+    "gpt-5.5-pro": CodexPrice("GPT-5.5 Pro", 30, 30, 180, long: (60, 60, 270)),
     "gpt-5.4": CodexPrice("GPT-5.4", 2.50, 0.25, 15, long: (5, 0.50, 22.5)),
+    "gpt-5.4-pro": CodexPrice("GPT-5.4 Pro", 30, 30, 180, long: (60, 60, 270)),
+    "gpt-5.4-mini": CodexPrice("GPT-5.4 mini", 0.75, 0.075, 4.50),
+    "gpt-5.4-nano": CodexPrice("GPT-5.4 nano", 0.20, 0.02, 1.25),
     "gpt-5.3-codex": CodexPrice("GPT-5.3-Codex", 1.75, 0.175, 14),
+    "gpt-5.2": CodexPrice("GPT-5.2", 1.75, 0.175, 14),
+    "gpt-5.2-pro": CodexPrice("GPT-5.2 Pro", 21, 21, 168),
+    "gpt-5.1": CodexPrice("GPT-5.1", 1.25, 0.125, 10),
     "gpt-5-codex": CodexPrice("GPT-5-Codex", 1.25, 0.125, 10),
+    "gpt-4.1": CodexPrice("GPT-4.1", 2, 0.50, 8),
+    "gpt-4.1-mini": CodexPrice("GPT-4.1 mini", 0.40, 0.10, 1.60),
+    "gpt-4o": CodexPrice("GPT-4o", 2.50, 1.25, 10),
+    "gpt-4o-mini": CodexPrice("GPT-4o mini", 0.15, 0.075, 0.60),
 ]
 
 /// Bump to discard the cache and re-read every session log. Required for any
 /// change to the price table or the parsing, for the same reason as
 /// CostService's: costs are priced when a turn is first read.
-private let codexCacheVersion = 4
+private let codexCacheVersion = 5
 
 /// How much of a file's start is kept to recognise it: the first line names
 /// the session, so a different file at the same path differs here.
